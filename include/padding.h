@@ -92,6 +92,15 @@ namespace tomocam {
         return std::max(odd_dim(d), odd_dim(r));
     }
 
+    // Solver volume n1 (beam/thickness direction) for requested recon size r:
+    // the volume is NOT padded in z. A padded volume adds layers above and below
+    // the film that are either free (they absorb data the film model cannot fit)
+    // or zeroed (then the isotropic TV sees an |m| -> 0 jump at both surfaces:
+    // a magnitude penalty there, weaker in-plane smoothing of the top layer and a
+    // low-biased Ms). The forward model has no z periodicity to protect: the
+    // type-2 NUFFT evaluates the volume transform at the polar-grid q exactly.
+    inline size_t recon_vol_n1(size_t r) { return r; }
+
     // Projection / polar-grid n2/n3: sqrt(2) padding of the detector, or the
     // requested recon size when that is already larger (no extra padding then).
     // Always odd and >= recon_vol_dim(d, r).

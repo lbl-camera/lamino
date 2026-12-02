@@ -56,8 +56,8 @@ namespace tomocam::gpu {
         T padfac = static_cast<T>(params.PAD_FACTOR);
         dims_t recon_dims = params.recon_dims;
 
-        // extend recon dimensions: n1 padded by PAD_FACTOR (prevents NUFFT
-        // z-aliasing), n2/n3 derived from padded projection dimensions
+        // solver volume: n1 = recon n1 (no z padding, see recon_vol_n1),
+        // n2/n3 derived from the padded projection dimensions
         dims_t proj_dims = datasets[0].projs.dims();
         // The detector/PolarGrid is padded (avoids 2D FFT aliasing) to
         // P = max(recon n2/n3, sqrt(2) * detector), so recon_dims may exceed the
@@ -74,7 +74,7 @@ namespace tomocam::gpu {
         }
         size_t grid_n2 = recon_grid_dim<T>(proj_dims.n2, recon_dims.n2, padfac);
         size_t grid_n3 = recon_grid_dim<T>(proj_dims.n3, recon_dims.n3, padfac);
-        dims_t out_dims = {padded_dim<T>(recon_dims.n1, padfac),
+        dims_t out_dims = {recon_vol_n1(recon_dims.n1),
                            recon_vol_dim(proj_dims.n2, recon_dims.n2),
                            recon_vol_dim(proj_dims.n3, recon_dims.n3)};
         logger.log(std::format("volume {}x{}x{}, projection/polar grid {}x{}\n",

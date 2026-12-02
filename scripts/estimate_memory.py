@@ -4,7 +4,7 @@ Memory footprint estimator for Tomocam reconstruction code
 
 Mirrors the sizing rules of src/mbir.cpp / src/gpu/mbir.cu:
   - detector (PolarGrid) is padded by padded_dim()   (include/padding.h)
-  - volume n1 is padded by padded_dim(); n2/n3 stay at the unpadded
+  - volume n1 is NOT padded (recon_vol_n1); n2/n3 stay at the unpadded
     projection size, forced odd by odd_dim()
   - A^T A is applied through Toeplitz PSF kernels (include/toeplitz.h) on a
     next_fast_dim(2n-1) grid: 6 R2C kernels per PSF set (CPU: one per dataset,
@@ -115,11 +115,11 @@ def estimate_reconstruction_memory(recon_dims, proj_dims, nangles, dtype='float3
 
     cdtype = 'complex64' if DTYPE_SIZES.get(dtype, 4) == 4 else 'complex128'
 
-    # Volume: n1 padded, n2/n3 = unpadded projection size, forced odd
-    vol_dims = (padded_dim(recon_dims[0], pad_factor),
+    # Volume: n1 unpadded (recon_vol_n1), n2/n3 = unpadded projection size, forced odd
+    vol_dims = (recon_dims[0],
                 odd_dim(proj_dims[0]), odd_dim(proj_dims[1]))
     vol = array_memory(*vol_dims, dtype)  # one scalar component
-    print(f"Volume component (padded to {vol_dims}): {format_bytes(vol)}")
+    print(f"Volume component ({vol_dims}): {format_bytes(vol)}")
 
     # Detector is padded (odd)
     proj_dims_padded = tuple(padded_dim(d, pad_factor) for d in proj_dims)

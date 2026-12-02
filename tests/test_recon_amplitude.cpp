@@ -153,7 +153,7 @@ static bool test_data_convention(size_t n1, size_t n, size_t det) {
     auto th = tilt_series();
     const double padfac = DEFAULT_PAD_FACTOR;
     size_t G = recon_grid_dim<double>(det, n, padfac);
-    dims_t out{padded_dim(n1, padfac), recon_vol_dim(det, n), recon_vol_dim(det, n)};
+    dims_t out{recon_vol_n1(n1), recon_vol_dim(det, n), recon_vol_dim(det, n)};
     const double scale = projection_scale<double>(n1, out, G, G);
     vec3 me;
     dims_t off{(out.n1 - n1) / 2, (out.n2 - n) / 2, (out.n3 - n) / 2};

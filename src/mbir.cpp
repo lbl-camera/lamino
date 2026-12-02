@@ -57,7 +57,7 @@ namespace tomocam {
         // (mirrors src/gpu/mbir.cu).
         size_t grid_n2 = recon_grid_dim<T>(proj_dims.n2, output_dims.n2, padfac);
         size_t grid_n3 = recon_grid_dim<T>(proj_dims.n3, output_dims.n3, padfac);
-        dims_t recon_dims = {padded_dim(output_dims.n1, padfac),
+        dims_t recon_dims = {recon_vol_n1(output_dims.n1),
                              recon_vol_dim(proj_dims.n2, output_dims.n2),
                              recon_vol_dim(proj_dims.n3, output_dims.n3)};
 
@@ -204,7 +204,7 @@ namespace tomocam {
         // (mirrors src/gpu/mbir.cu).
         size_t grid_n2 = recon_grid_dim<T>(proj_dims.n2, output_dims.n2, padfac);
         size_t grid_n3 = recon_grid_dim<T>(proj_dims.n3, output_dims.n3, padfac);
-        dims_t recon_dims = {padded_dim(output_dims.n1, padfac),
+        dims_t recon_dims = {recon_vol_n1(output_dims.n1),
                              recon_vol_dim(proj_dims.n2, output_dims.n2),
                              recon_vol_dim(proj_dims.n3, output_dims.n3)};
 
