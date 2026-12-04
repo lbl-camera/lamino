@@ -97,7 +97,7 @@ def estimate_reconstruction_memory(recon_dims, proj_dims, nangles, dtype='float3
         proj_dims: tuple (nrows, ncols) - projection dimensions per angle
         nangles: number of projection angles (total over all datasets)
         dtype: data type ('float32', 'float64')
-        algorithm: 'mbir', 'conjgrad', 'nesterov', 'split_bregman', 'admm'
+        algorithm: 'mbir', 'conjgrad', 'nesterov', 'admm'
         gpu: whether using GPU acceleration
         pad_factor: padding factor (default DEFAULT_PAD_FACTOR = 1.4142)
         ndatasets: number of datasets (CPU MBIR holds one PSF set per dataset;
@@ -162,22 +162,6 @@ def estimate_reconstruction_memory(recon_dims, proj_dims, nangles, dtype='float3
         # momentum and extra gradient, 3 components each
         algo_memory = 2 * 3 * vol
         print(f"  Momentum & gradient: {format_bytes(algo_memory)}")
-
-    elif algorithm == 'split_bregman':
-        x_arrays = 3 * vol
-        x_old_arrays = 3 * vol
-        d_arrays = 9 * vol
-        b_arrays = 9 * vol
-        grad_x_arrays = 9 * vol
-        sk_arrays = 3 * vol
-        cg_arrays = 4 * 3 * vol
-        algo_memory = (x_arrays + x_old_arrays + d_arrays + b_arrays +
-                       grad_x_arrays + sk_arrays + cg_arrays)
-        print(f"  Solution vectors (x, x_old): {format_bytes(x_arrays + x_old_arrays)}")
-        print(f"  Auxiliary variables (d, b): {format_bytes(d_arrays + b_arrays)}")
-        print(f"  Gradient arrays (grad_x): {format_bytes(grad_x_arrays)}")
-        print(f"  Shrinkage factors (sk): {format_bytes(sk_arrays)}")
-        print(f"  CG solver buffers: {format_bytes(cg_arrays)}")
 
     elif algorithm == 'admm':
         # regularized_admm (src/regularized_admm.cpp), all TV + const-mag on:

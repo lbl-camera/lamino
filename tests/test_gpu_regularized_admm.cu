@@ -63,6 +63,21 @@ static double rms_error(const CpuVec &a, const CpuVec &b) {
     return std::sqrt(opt::dot(d, d) / static_cast<double>(a[0].size()));
 }
 
+// constant magnitude without TV: regularized_admm with lambda_tv = 0
+static CpuVec constmag(const opt::Function<double> &A, const CpuVec &yT,
+                       const CpuVec &x0, double mu, size_t outer, size_t inner,
+                       double tol, double xtol, const Array<double> &mask) {
+    return opt::regularized_admm<double>(A, yT, x0, 0.0, mu, outer, inner, tol, xtol,
+                                         mask);
+}
+static GpuVec constmag(const gpu::opt::gpuFunction<double> &A, const GpuVec &yT,
+                       const GpuVec &x0, double mu, size_t outer, size_t inner,
+                       double tol, double xtol,
+                       const gpu::DeviceArray<double> &mask) {
+    return gpu::opt::regularized_admm<double>(A, yT, x0, 0.0, mu, outer, inner, tol,
+                                              xtol, mask);
+}
+
 static bool check(bool ok, const char *msg) {
     std::cout << (ok ? "PASS: " : "FAIL: ") << msg << "\n";
     return ok;
@@ -153,12 +168,12 @@ int main() {
                         for (size_t c = 0; c < 3; ++c) exact[c][{k, i, j}] *= s;
                     }
 
-        auto z_cpu = opt::constmag<double>(A_cpu, y, y, 1.0, 500, 50, 1e-12, 1e-10,
-                                           block_mask(dims, roi));
+        auto z_cpu =
+            constmag(A_cpu, y, y, 1.0, 500, 50, 1e-12, 1e-10, block_mask(dims, roi));
         auto y_dev = to_device(y);
-        auto z_gpu = to_host(gpu::opt::constmag<double>(
-            A_gpu, y_dev, y_dev, 1.0, 500, 50, 1e-12, 1e-10,
-            gpu::DeviceArray<double>(block_mask(dims, roi))));
+        auto z_gpu =
+            to_host(constmag(A_gpu, y_dev, y_dev, 1.0, 500, 50, 1e-12, 1e-10,
+                             gpu::DeviceArray<double>(block_mask(dims, roi))));
 
         double d_cpu = max_abs_diff(z_gpu, z_cpu);
         double d_exact = max_abs_diff(z_gpu, exact);
@@ -172,9 +187,8 @@ int main() {
     // 3. full mask: uniform magnitude recovered from the data
     {
         auto y_dev = to_device(y);
-        auto z_dev =
-            gpu::opt::constmag<double>(A_gpu, y_dev, y_dev, 1.0, 200, 50, 1e-10,
-                                       1e-8, gpu::DeviceArray<double>::ones(dims));
+        auto z_dev = constmag(A_gpu, y_dev, y_dev, 1.0, 200, 50, 1e-10, 1e-8,
+                              gpu::DeviceArray<double>::ones(dims));
         double M0 = gpu::opt::mean_magnitude(z_dev);
         auto z = to_host(z_dev);
         double max_dev = 0.0;
@@ -233,84 +247,74 @@ int main() {
                     "GPU neg_divergence is the adjoint of grad");
     }
 
-    // 4. regularized_admm: every term combination runs and improves on the data
+    // 4. regularized_admm: magnitude alone and with TV improve on the data
     {
         struct Case {
             const char *name;
-            bool mag;
             double tv;
         };
-        for (Case c : {Case{"mag only", true, 0.0}, Case{"TV only", false, 0.1},
-                       Case{"mag + TV", true, 0.05}}) {
-            gpu::opt::RegWeights<double> wg{c.mag, c.tv};
+        for (Case c : {Case{"mag only", 0.0}, Case{"mag + TV", 0.05}}) {
             auto y_dev = to_device(y);
             auto z_dev = gpu::opt::regularized_admm<double>(
-                A_gpu, y_dev, y_dev, wg, 1.0, 50, 20, 1e-10, 1e-8,
+                A_gpu, y_dev, y_dev, c.tv, 1.0, 50, 20, 1e-10, 1e-8,
                 gpu::DeviceArray<double>::ones(dims));
             auto z = to_host(z_dev);
             double err = rms_error(z, truth), err_noisy = rms_error(y, truth);
             std::cout << "  " << c.name << ": rms " << err << " (noisy " << err_noisy
                       << ")\n";
             ok &= check(err < err_noisy, c.name);
-            if (c.mag) {
-                double M0 = gpu::opt::mean_magnitude(z_dev), max_dev = 0.0;
-                for (size_t p = 0; p < n; ++p) {
-                    double a = z[0].begin()[p], b = z[1].begin()[p],
-                           cc = z[2].begin()[p];
-                    max_dev = std::max(
-                        max_dev, std::abs(std::sqrt(a * a + b * b + cc * cc) - M0));
-                }
-                ok &= check(max_dev < 1e-8 * M0, "  uniform |z|");
+            double M0 = gpu::opt::mean_magnitude(z_dev), max_dev = 0.0;
+            for (size_t p = 0; p < n; ++p) {
+                double a = z[0].begin()[p], b = z[1].begin()[p],
+                       cc = z[2].begin()[p];
+                max_dev = std::max(
+                    max_dev, std::abs(std::sqrt(a * a + b * b + cc * cc) - M0));
             }
+            ok &= check(max_dev < 1e-8 * M0, "  uniform |z|");
         }
-        // no active term throws
+        // a negative TV weight throws
         bool threw = false;
         try {
             auto y_dev = to_device(y);
-            gpu::opt::regularized_admm<double>(
-                A_gpu, y_dev, y_dev, gpu::opt::RegWeights<double>{}, 1.0, 1, 1,
-                1e-10, 1e-8, gpu::DeviceArray<double>::ones(dims));
+            gpu::opt::regularized_admm<double>(A_gpu, y_dev, y_dev, -1.0, 1.0, 1, 1,
+                                               1e-10, 1e-8,
+                                               gpu::DeviceArray<double>::ones(dims));
         } catch (const std::invalid_argument &) { threw = true; }
-        ok &= check(threw, "no active term throws");
+        ok &= check(threw, "negative lambda_tv throws");
     }
 
-    // 5. rho, continuation and zero_outside agree with the CPU solver
+    // 5. rho and zero_outside agree with the CPU solver
     {
         opt::Function<double> A_cpu = [](const CpuVec &u) { return opt::clone(u); };
         struct Case {
             const char *name;
             dims_t roi;
             bool zero_outside;
-            double rho, growth, rho_max;
+            double rho;
         };
-        for (Case c :
-             {Case{"separate rho", dims, false, 3.0, 1.0, 0.0},
-              Case{"rho continuation", dims, false, 1.0, 1.1, 20.0},
-              Case{"zero_outside + roi", {2, 8, 8}, true, 2.0, 1.05, 0.0}}) {
-            opt::RegWeights<double> wc{true, 0.05};
-            gpu::opt::RegWeights<double> wg{true, 0.05};
+        for (Case c : {Case{"separate rho", dims, false, 3.0},
+                       Case{"zero_outside + roi", {2, 8, 8}, true, 2.0}}) {
+            const double lambda_tv = 0.05;
             opt::MagOptions<double> mc;
             gpu::opt::MagOptions<double> mg;
             mc.rho = mg.rho = c.rho;
-            mc.rho_growth = mg.rho_growth = c.growth;
-            mc.rho_max = mg.rho_max = c.rho_max;
             mc.zero_outside = mg.zero_outside = c.zero_outside;
             opt::AdmmHistory<double> hc;
             gpu::opt::AdmmHistory<double> hg;
             auto zc = opt::regularized_admm<double>(
-                A_cpu, y, y, wc, 1.0, 30, 20, 1e-12, 0.0, block_mask(dims, c.roi),
-                nullptr, mc, &hc);
+                A_cpu, y, y, lambda_tv, 1.0, 30, 20, 1e-12, 0.0,
+                block_mask(dims, c.roi), nullptr, mc, &hc);
             auto y_dev = to_device(y);
             auto zg = to_host(gpu::opt::regularized_admm<double>(
-                A_gpu, y_dev, y_dev, wg, 1.0, 30, 20, 1e-12, 0.0,
+                A_gpu, y_dev, y_dev, lambda_tv, 1.0, 30, 20, 1e-12, 0.0,
                 gpu::DeviceArray<double>(block_mask(dims, c.roi)), nullptr, mg,
                 &hg));
             std::cout << "  " << c.name
-                      << ": max |cpu - gpu| = " << max_abs_diff(zc, zg) << ", rho "
-                      << hc.rho << " / " << hg.rho << "\n";
-            ok &= check(max_abs_diff(zc, zg) < 1e-6 && hc.rho == hg.rho &&
-                            std::abs(hc.Ms - hg.Ms) < 1e-6,
-                        c.name);
+                      << ": max |cpu - gpu| = " << max_abs_diff(zc, zg) << ", Ms "
+                      << hc.Ms << " / " << hg.Ms << "\n";
+            ok &=
+                check(max_abs_diff(zc, zg) < 1e-6 && std::abs(hc.Ms - hg.Ms) < 1e-6,
+                      c.name);
         }
 
         // project_sphere keeps the previous value at a zero vector

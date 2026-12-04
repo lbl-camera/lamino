@@ -145,13 +145,12 @@ Parameters
 
 **warm_start_iters** (integer, optional)
    Number of conjugate-gradient iterations used to initialise the
-   constant-magnitude solvers (``const_mag``, or ``combined`` with
-   ``const_mag = true``). The constraint ``|m| = M0`` makes the ADMM non-convex.
+   ``const_mag`` solver. The constraint ``|m| = M0`` makes the ADMM non-convex.
    Started from the raw backprojection, a large ``rho`` pins it to a poor first
    projection and the unconstrained voxels outside the support absorb the data.
    Starting from a data-fit CG solution avoids this. Default: 50. Set 0 to
    start from the backprojection instead (the behaviour before this option
-   existed). Ignored by the other regularizers.
+   existed). Ignored by unregularized CG.
 
 **recon_double** (bool, optional)
    Run the whole GPU reconstruction (projections, NUFFTs, FFTs and the solver)
@@ -171,8 +170,8 @@ Parameters
 
 **mask** (string, optional)
    TIFF file with a binary support (values > 0.5 are inside) on which the
-   constant-magnitude constraint ``|m| = M0`` is enforced by the ``const_mag``
-   and ``combined`` regularizers. The file is a 3D array
+   constant-magnitude constraint ``|m| = M0`` is enforced by ``const_mag``.
+   The file is a 3D array
    ``[thickness, height, width]`` of ``mask_dims``; a single 2D image
    (``[1, height, width]``) is applied to every thickness slice. Voxels outside
    the mask (and the internal padding) are unconstrained. By default every voxel
@@ -189,10 +188,13 @@ Parameters
 Regularization
 --------------
 
-With no ``[recon_params.regularizer]`` section the reconstruction is plain
-conjugate gradient (CG) on the normal equations, stopped by ``max_iters``,
-``tol`` and ``xtol``. Otherwise ``method`` selects one of ``"split_bregman"``,
-``"const_mag"`` or ``"combined"``.
+There are two modes. With no ``[recon_params.const_mag]`` section the
+reconstruction is unregularized conjugate gradient (CG) on the normal
+equations, stopped by ``max_iters``, ``tol`` and ``xtol``. With it, the
+magnetisation is constrained to a constant magnitude inside the mask and
+regularized with TV (see below). TV alone, constant magnitude alone and rho
+continuation did not improve on these in benchmarks and were removed; the old
+``[recon_params.regularizer]`` section is rejected.
 
 .. note::
    **Amplitude.** The projections are used as given; they are not normalised by
@@ -211,119 +213,60 @@ conjugate gradient (CG) on the normal equations, stopped by ``max_iters``,
    thickness :math:`N_1` = ``padded_dim(recon_dims[0], 1.4142)`` (e.g. 11 for
    9 slices, 21 for 15), and ``forward`` divided its output by the padded
    thickness of the simulated box. To reuse old settings, divide ``Ms`` and
-   ``lambda`` / ``lambda_tv`` by :math:`N_1` (``rho`` and ``mu`` are
+   ``lambda`` by :math:`N_1` (``rho`` and ``mu`` are
    unchanged); multiply data from the old ``forward`` by the padded thickness
    of its box.
 
-Split Bregman Method
-~~~~~~~~~~~~~~~~~~~~
+Constant Magnitude with TV
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Efficient total variation regularization:
+A constant-magnitude constraint (:math:`|m| = M_s` inside the mask, with
+unknown or fixed :math:`M_s`) combined with total variation, solved with one
+ADMM solver:
+
+.. math::
+
+   \min_{m, M_s} \tfrac12 \|Am - y\|^2 + \lambda\,\mathrm{TV}(m)
+   \quad \text{s.t. } |m(r)| = M_s \text{ for } r \text{ in the mask}
 
 .. code-block:: toml
 
-   [recon_params.regularizer]
-   method = "split_bregman"
-
-   [recon_params.regularizer.split_bregman]
-   inner_iters = 3
-   lambda = 1.0
+   [recon_params.const_mag]
+   lambda = 0.1
    mu = 10.0
+   inner_iters = 5
 
 Parameters:
 
 **lambda** (float)
-   Regularization strength. Higher values = more smoothing.
-   Range: 0.001 - 10.0. Typical: 0.01 - 0.5.
+   TV weight. Default: 0.1. 0 switches TV off (constant magnitude alone, not
+   recommended).
 
 **mu** (float)
-   Penalty parameter for split Bregman algorithm.
-   Range: 1.0 - 100.0. Typical: 5.0 - 20.0.
+   Penalty of the TV split :math:`d = \nabla m`. Default: 10.
 
-**inner_iters** (int, default 1)
-   Split-Bregman runs a CG for data-fidelity part
-
-Constant Magnitude
-~~~~~~~~~~~~~~~~~~
-
-Constant-magnitude constraint :math:`|m| = M_0` without TV:
-
-.. code-block:: toml
-
-   [recon_params.regularizer]
-   method = "const_mag"
-
-   [recon_params.regularizer.const_mag]
-   mu = 10.0
-   inner_iters = 5
-   zero_outside = false
-
-Only ``mu``, ``inner_iters`` and ``zero_outside`` are read here. The ``rho``,
-``rho_growth``, ``rho_max``, ``estimate_Ms`` and ``Ms`` options exist only for
-``method = "combined"`` (use ``const_mag = true`` and ``lambda_tv = 0`` there to
-get the constant-magnitude constraint with them). The non-convex solver is
-initialised from ``warm_start_iters`` CG iterations.
-
-Combined Constant Magnitude / TV
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A constant-magnitude constraint (:math:`|m| = M_0`, with unknown :math:`M_0`)
-combined with total variation, solved with one ADMM solver. Each term can be
-switched on or off independently; at least one must be active.
-
-.. code-block:: toml
-
-   [recon_params.regularizer]
-   method = "combined"
-
-   [recon_params.regularizer.combined]
-   const_mag = true
-   lambda_tv = 0.1
-   mu = 10.0
-   inner_iters = 5
-
-Parameters:
-
-**const_mag** (bool)
-   Enforce uniform magnitude inside the reconstructed region. Default: true.
-
-**lambda_tv** (float)
-   TV weight; 0 disables TV. Default: 0.
-
-**mu**, **inner_iters**
-   As for split Bregman (defaults 10 and 1). ``mu`` is the TV penalty.
+**inner_iters** (int)
+   CG iterations of the data-fidelity update per outer iteration. Default: 1.
 
 **rho** (float)
    Penalty of the magnitude split :math:`z = m`. 0 (default) means
-   :math:`\rho = \mu`.
-
-**rho_growth** (float), **rho_max** (float)
-   Continuation: after each outer iteration
-   :math:`\rho \leftarrow \min(\rho \cdot \text{rho\_growth}, \text{rho\_max})`
-   and the multiplier is rescaled so that :math:`\rho b_z` is unchanged.
-   ``rho_growth`` must be >= 1 (rho never decreases); ``rho_max = 0`` means
-   unbounded. Default: no continuation.
+   :math:`\rho = \mu`. It is held fixed.
 
 **estimate_Ms** (bool), **Ms** (float)
    By default :math:`M_s` is re-estimated every iteration as the mean of
-   :math:`|m + b_z|` over the region. Set ``estimate_Ms = false`` and ``Ms > 0``
-   to hold it fixed. ``Ms`` is in the units of the magnetisation (e.g. 1 for
-   normalised micromagnetic data simulated with ``forward``).
+   :math:`|m + b_z|` over the mask. Set ``estimate_Ms = false`` and ``Ms > 0``
+   to hold it fixed. ``Ms`` is in the units of the reconstruction (see the
+   amplitude note above).
 
 **zero_outside** (bool)
-   Set :math:`z = 0` outside the reconstructed region instead of leaving the
-   padding free. Default: false.
+   Force :math:`m = 0` outside the mask instead of leaving those voxels (and
+   the padding) free. Default: false.
 
 .. note::
 
    The sphere constraint is nonconvex, so the solver converges to a stationary
-   point that depends on the initialization. Suggested workflow (starting
-   points are heuristics, not established results):
-
-   1. Run TV without ``const_mag`` to get a baseline.
-   2. Run with ``const_mag = true`` and ``rho_growth`` about 1.01 - 1.05 up to
-      ``rho_max`` about 10 - 50 times ``rho``; start ``rho`` at the order of
-      ``mu``.
+   point that depends on the initialization. It starts from
+   ``warm_start_iters`` CG iterations (a data-fit solution).
 
 Complete Example
 ----------------
@@ -362,11 +305,8 @@ Full configuration file example:
    xtol = 1e-5
    recon_dims = [21, 511, 511]
 
-   # Regularization - Split Bregman
-   [recon_params.regularizer]
-   method = "split_bregman"
-
-   [recon_params.regularizer.split_bregman]
+   # Constant magnitude with TV (omit for unregularized CG)
+   [recon_params.const_mag]
    lambda = 1.0
    mu = 10.0
    inner_iters = 3
@@ -391,12 +331,12 @@ Typical values:
 Choosing Regularization Parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**For Split Bregman:**
+**For const_mag:**
 
-1. Start with ``lambda = 1.0``, ``mu = 10.0``
-2. Increase lambda if reconstruction is noisy
-3. Decrease lambda if reconstruction is over-smoothed
-4. Adjust mu if convergence is slow (increase) or unstable (decrease)
+1. Restrict the support with ``mask`` / ``mask_dims`` to the sample
+2. Increase ``lambda`` if the reconstruction is noisy, decrease it if it is
+   over-smoothed
+3. Adjust ``mu`` if convergence is slow (increase) or unstable (decrease)
 
 Convergence Parameters
 ~~~~~~~~~~~~~~~~~~~~~~

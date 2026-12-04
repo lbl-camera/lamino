@@ -18,18 +18,13 @@
  *---------------------------------------------------------------------------------
  */
 
-#include <concepts>
-#include <format>
-
 #include <thrust/iterator/zip_iterator.h>
 #include <thrust/transform.h>
 
 #include "gpu/bregman.h"
 #include "gpu/device_array.h"
 #include "gpu/device_array_ops.h"
-#include "gpu/finitediff.h"
 #include "gpu/gpu_opt.h"
-#include "gpu/mem_check.h"
 #include "gpu/vec_array.h"
 
 namespace tomocam::gpu::opt {
@@ -87,108 +82,14 @@ namespace tomocam::gpu::opt {
         return array::sqrt(sk);
     }
 
-    /// Split Bregman method for TV-regularized least squares problems
-    template <typename T>
-    VecArray<T> split_bregman(const gpuFunction<T> &A, const VecArray<T> &yT,
-                              const VecArray<T> &x0, T lambda, T mu,
-                              size_t outer_max, size_t inner_max, T tol, T xtol,
-                              const DeviceArray<T> &support, Logger *logger) {
-
-        // initialize variables
-        VecArray<T> x = x0.clone();
-        VecArray<T> x_old = x0.clone();
-
-        // bregman variables
-        std::array<VecArray<T>, 3> b;
-        std::array<VecArray<T>, 3> d;
-        for (size_t i = 0; i < 3; ++i) {
-            for (size_t j = 0; j < 3; ++j) {
-                b[i][j] = DeviceArray<T>(x0[0].dims());
-                d[i][j] = DeviceArray<T>(x0[0].dims());
-            }
-        }
-
-        // update A^TA to add laplacian of x
-        // Ap  = (A^TA + μ∇^T∇) u
-        gpuFunction<T> Ap = [&A, &mu](const VecArray<T> &u) {
-            auto Au = A(u);
-            for (size_t i = 0; i < 3; ++i) {
-                auto lap_u = neg_laplacian(u[i]);
-                array::xpay(Au[i], lap_u, mu);
-            }
-            return Au;
-        };
-
-        for (size_t iter = 0; iter < outer_max; ++iter) {
-
-            // x-update: solve (A^TA + μ∇^T∇)x = A^T y + μ∇^T(d - b)
-            std::array<VecArray<T>, 3> d_b;
-            for (size_t i = 0; i < 3; ++i) {
-                for (size_t j = 0; j < 3; ++j) { d_b[i][j] = d[i][j] - b[i][j]; }
-            }
-
-            // compute right-hand side: A^T y + μ∇^T(d - b)
-            auto rhs = yT.clone();
-            for (size_t i = 0; i < 3; ++i) {
-                auto neg_div_db = neg_divergence(d_b[i]);
-                array::xpay(rhs[i], neg_div_db, mu);
-            }
-
-            // use conjugate gradient to solve the linear system
-            x = cgsolver(Ap, rhs, x, inner_max, tol, xtol, support, (T)0, nullptr);
-
-            // isotropic TV shrinkage
-            std::array<VecArray<T>, 3> dx;
-            for (size_t i = 0; i < 3; ++i) { dx[i] = std::move(grad(x[i])); }
-
-            // sk = sqrt(∑(dx[i] + b[i])^2)
-            auto sk = compute_sk(dx, b);
-
-            // update d inplace
-            for (size_t i = 0; i < 3; ++i) {
-                for (size_t j = 0; j < 3; ++j) {
-                    d[i][j] = shrink(dx[i][j], b[i][j], sk, lambda, mu);
-                }
-            }
-
-            // Bregman update
-            // b[i] = b[i] + (dx[i] - d[i])
-            for (size_t i = 0; i < 3; ++i) {
-                for (size_t j = 0; j < 3; ++j) { b[i][j] += dx[i][j] - d[i][j]; }
-            }
-
-            // Check convergence
-            // norm_diff = ‖xᵏ⁺¹ − xᵏ‖₂ / ‖xᵏ‖₂
-            T norm_diff = (x - x_old).norm2() / (x_old.norm2() + (T)EPSILON);
-            if (logger)
-                logger->log(std::format("Outer iter: {}, ||dx||/||x|| : {:.6e}\n",
-                                        iter, norm_diff));
-            x_old = x.clone();
-            if (norm_diff < xtol) { break; }
-        }
-        return x;
-    }
-
-    // explicit template instantiations for float and double
-    template VecArray<float>
-    split_bregman(const gpuFunction<float> &A, const VecArray<float> &yT,
-                  const VecArray<float> &x0, float lambda, float mu,
-                  size_t outer_max, size_t inner_max, float tol, float xtol,
-                  const DeviceArray<float> &support, Logger *logger);
-    template VecArray<double>
-    split_bregman(const gpuFunction<double> &A, const VecArray<double> &yT,
-                  const VecArray<double> &x0, double lambda, double mu,
-                  size_t outer_max, size_t inner_max, double tol, double xtol,
-                  const DeviceArray<double> &support, Logger *logger);
-    // compute_sk / shrink are also used by regularized_admm (regularized_admm.cu)
-    // compute_sk
+    // explicit template instantiations for float and double; used by the TV
+    // shrinkage of regularized_admm (regularized_admm.cu)
     template DeviceArray<float> compute_sk(const std::array<VecArray<float>, 3> &dx,
                                            const std::array<VecArray<float>, 3> &b);
     template DeviceArray<double>
     compute_sk(const std::array<VecArray<double>, 3> &dx,
                const std::array<VecArray<double>, 3> &b);
 
-    // shrink test
     template DeviceArray<float> shrink(const DeviceArray<float> &dx,
                                        const DeviceArray<float> &b,
                                        const DeviceArray<float> &sk, float lambda,

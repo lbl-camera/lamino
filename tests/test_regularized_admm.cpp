@@ -38,6 +38,14 @@ static double rms_error(const VecArray &a, const VecArray &b) {
     return std::sqrt(opt::dot(d, d) / static_cast<double>(a[0].size()));
 }
 
+// constant magnitude without TV: regularized_admm with lambda_tv = 0
+static VecArray constmag(const opt::Function<double> &A, const VecArray &yT,
+                         const VecArray &x0, double mu, size_t outer, size_t inner,
+                         double tol, double xtol, const Array<double> &mask) {
+    return opt::regularized_admm<double>(A, yT, x0, 0.0, mu, outer, inner, tol, xtol,
+                                         mask);
+}
+
 static bool check(bool ok, const char *msg) {
     std::cout << (ok ? "PASS: " : "FAIL: ") << msg << "\n";
     return ok;
@@ -119,8 +127,7 @@ int main() {
         opt::Function<double> A = [](const VecArray &u) { return opt::clone(u); };
         auto x0 = opt::clone(y);
 
-        auto z =
-            opt::constmag<double>(A, y, x0, 1.0, 200, 50, 1e-10, 1e-8, all_mask);
+        auto z = constmag(A, y, x0, 1.0, 200, 50, 1e-10, 1e-8, all_mask);
 
         // uniform magnitude at every voxel
         double M0 = opt::mean_magnitude(z);
@@ -162,8 +169,8 @@ int main() {
         auto x0 = opt::clone(y);
 
         // the solution is y itself in the padding
-        auto z = opt::constmag<double>(A, y, x0, 1.0, 500, 50, 1e-12, 1e-10,
-                                       block_mask(dims, roi));
+        auto z =
+            constmag(A, y, x0, 1.0, 500, 50, 1e-12, 1e-10, block_mask(dims, roi));
 
         double sum_in = 0.0, max_dev_in = 0.0, max_err_out = 0.0;
         std::vector<double> mags;
@@ -251,7 +258,7 @@ int main() {
                     if (mask[{k, i, j}] < 0.5)
                         for (size_t c = 0; c < 3; ++c) y[c][{k, i, j}] *= 5.0;
         opt::Function<double> A = [](const VecArray &u) { return opt::clone(u); };
-        auto z = opt::constmag<double>(A, y, y, 1.0, 500, 50, 1e-12, 1e-10, mask);
+        auto z = constmag(A, y, y, 1.0, 500, 50, 1e-12, 1e-10, mask);
         double sum = 0.0, cnt = 0.0, err_out = 0.0;
         for (size_t p = 0; p < n; ++p) {
             double a = z[0].begin()[p], b = z[1].begin()[p], c = z[2].begin()[p];
@@ -287,26 +294,22 @@ int main() {
         opt::Function<double> A = [](const VecArray &u) { return opt::clone(u); };
         auto x0 = opt::clone(truth);
 
-        opt::RegWeights<double> w{true, 0.0};
         opt::MagOptions<double> mo;
         mo.zero_outside = true;
-        auto z = opt::regularized_admm<double>(A, truth, x0, w, 1.0, 20, 20, 1e-12,
+        auto z = opt::regularized_admm<double>(A, truth, x0, 0.0, 1.0, 20, 20, 1e-12,
                                                0.0, mask, nullptr, mo);
-        auto zl = opt::constmag<double>(A, truth, x0, 1.0, 20, 20, 1e-12, 0.0, mask,
-                                        nullptr, true);
         double out = 0.0, in = 0.0;
         for (size_t c = 0; c < 3; ++c)
             for (size_t p = 0; p < n; ++p) {
                 if (mask.begin()[p] < 0.5)
-                    out = std::max(out, std::max(std::abs(z[c].begin()[p]),
-                                                 std::abs(zl[c].begin()[p])));
+                    out = std::max(out, std::abs(z[c].begin()[p]));
                 else
                     in = std::max(in, std::abs(z[c].begin()[p]));
             }
         // x0 is nonzero outside the mask: the multiplier b must still be 0 there
         opt::AdmmHistory<double> hist;
-        opt::regularized_admm<double>(A, truth, x0, w, 1.0, 5, 20, 1e-12, 0.0, mask,
-                                      nullptr, mo, &hist);
+        opt::regularized_admm<double>(A, truth, x0, 0.0, 1.0, 5, 20, 1e-12, 0.0,
+                                      mask, nullptr, mo, &hist);
         double b_out = 0.0;
         for (size_t c = 0; c < 3; ++c)
             for (size_t p = 0; p < n; ++p)
@@ -355,7 +358,7 @@ int main() {
                     "divergence is the adjoint of grad_u");
     }
 
-    // 5. regularized_admm: each term can run independently or together
+    // 5. regularized_admm: magnitude alone and magnitude + TV
     {
         const double M_true = 2.0;
         std::mt19937 gen(11);
@@ -368,25 +371,11 @@ int main() {
         opt::Function<double> A = [](const VecArray &u) { return opt::clone(u); };
         auto x0 = opt::clone(y);
 
-        // mag only reproduces constmag
-        auto ref =
-            opt::constmag<double>(A, y, x0, 1.0, 20, 20, 1e-10, 0.0, all_mask);
-        opt::RegWeights<double> w_ml{true, 0.0};
-        auto z_ml = opt::regularized_admm<double>(A, y, x0, w_ml, 1.0, 20, 20, 1e-10,
-                                                  0.0, all_mask);
-        ok &= check(rms_error(ref, z_ml) < 1e-10, "mag only matches constmag");
-
-        // TV only reproduces split_bregman
-        auto sb = opt::split_bregman<double>(A, y, x0, 0.1, 1.0, 20, 20, 1e-10, 0.0,
-                                             Array<double>());
-        opt::RegWeights<double> w_tv{false, 0.1};
-        auto x_tv = opt::regularized_admm<double>(A, y, x0, w_tv, 1.0, 20, 20, 1e-10,
-                                                  0.0, all_mask);
-        ok &= check(rms_error(sb, x_tv) < 1e-8, "TV only matches split_bregman");
+        // magnitude alone, for comparison
+        auto z_ml = constmag(A, y, x0, 1.0, 100, 20, 1e-10, 1e-8, all_mask);
 
         // both on: uniform magnitude, closer to truth than the data
-        opt::RegWeights<double> w_all{true, 0.05};
-        auto z_all = opt::regularized_admm<double>(A, y, x0, w_all, 1.0, 100, 20,
+        auto z_all = opt::regularized_admm<double>(A, y, x0, 0.05, 1.0, 100, 20,
                                                    1e-10, 1e-8, all_mask);
         double M0 = opt::mean_magnitude(z_all);
         double max_dev = 0.0;
@@ -397,19 +386,22 @@ int main() {
                 std::max(max_dev, std::abs(std::sqrt(a * a + b * b + c * c) - M0));
         }
         ok &= check(max_dev < 1e-8 * M0, "mag + TV has uniform |z|");
-        ok &= check(rms_error(z_all, clean) < rms_error(y, clean),
-                    "mag + TV beats noisy data");
+        std::cout << "  rms error noisy = " << rms_error(y, clean)
+                  << ", mag = " << rms_error(z_ml, clean)
+                  << ", mag + TV = " << rms_error(z_all, clean) << "\n";
+        ok &= check(rms_error(z_all, clean) < rms_error(z_ml, clean),
+                    "mag + TV beats mag alone on a smooth field");
 
-        // nothing enabled is an error
+        // a negative TV weight is an error
         bool threw = false;
         try {
-            opt::regularized_admm<double>(A, y, x0, opt::RegWeights<double>{}, 1.0,
-                                          1, 1, 1e-10, 1e-8, all_mask);
+            opt::regularized_admm<double>(A, y, x0, -1.0, 1.0, 1, 1, 1e-10, 1e-8,
+                                          all_mask);
         } catch (const std::invalid_argument &) { threw = true; }
-        ok &= check(threw, "no active term throws");
+        ok &= check(threw, "negative lambda_tv throws");
     }
 
-    // 4. project_sphere, rho continuation, history, warm start
+    // 6. project_sphere, separate rho, history, warm start
     {
         const double M_true = 2.0;
         std::mt19937 gen(11);
@@ -434,58 +426,37 @@ int main() {
                         p1[2].begin()[0] == 0.0,
                     "project_sphere keeps previous z at a zero vector");
 
-        // continuation: rho only grows, |z| = Ms, magnitude residuals shrink
-        opt::RegWeights<double> w{true, 0.05};
+        // separate rho: |z| = Ms, magnitude residuals shrink
+        const double lambda_tv = 0.05;
         opt::MagOptions<double> mo;
-        mo.rho = 1.0;
-        mo.rho_growth = 1.05;
-        mo.rho_max = 50.0;
+        mo.rho = 5.0;
         opt::AdmmHistory<double> hist;
-        auto z = opt::regularized_admm<double>(A, y, y, w, 1.0, 300, 50, 1e-12, 0.0,
-                                               all_mask, nullptr, mo, &hist);
-        bool monotone = true;
-        for (size_t i = 1; i < hist.iters.size(); ++i)
-            monotone &= hist.iters[i].rho >= hist.iters[i - 1].rho;
-        ok &= check(monotone && hist.rho <= 50.0 && hist.rho > 1.0,
-                    "rho is non-decreasing and capped by rho_max");
+        auto z =
+            opt::regularized_admm<double>(A, y, y, lambda_tv, 1.0, 300, 50, 1e-12,
+                                          0.0, all_mask, nullptr, mo, &hist);
         double Ms = hist.Ms, max_dev = 0.0;
         for (size_t p = 0; p < n; ++p) {
             double a = z[0].begin()[p], b = z[1].begin()[p], c = z[2].begin()[p];
             max_dev =
                 std::max(max_dev, std::abs(std::sqrt(a * a + b * b + c * c) - Ms));
         }
-        ok &= check(max_dev < 1e-6, "max | |z| - Ms | < 1e-6 with continuation");
+        ok &= check(max_dev < 1e-6, "max | |z| - Ms | < 1e-6 with separate rho");
+        std::cout << "  primal " << hist.iters.back().primal_mag << ", dual "
+                  << hist.iters.back().dual_mag << "\n";
         ok &= check(hist.iters.back().primal_mag < 1e-4,
                     "primal magnitude residual < 1e-4");
         ok &= check(hist.iters.back().dual_mag < 1e-4,
                     "dual magnitude residual < 1e-4");
         ok &= check(rms_error(z, clean) < rms_error(y, clean),
-                    "continuation result beats noisy data");
-
-        // rescaling keeps the unscaled multiplier rho * b_z fixed
-        opt::AdmmHistory<double> h_grow, h_ref;
-        opt::MagOptions<double> m_grow = mo, m_ref = mo;
-        m_grow.rho_growth = 2.0;
-        m_grow.rho_max = 0.0;
-        m_ref.rho_growth = 1.0;
-        opt::regularized_admm<double>(A, y, y, w, 1.0, 1, 50, 1e-12, 0.0, all_mask,
-                                      nullptr, m_grow, &h_grow);
-        opt::regularized_admm<double>(A, y, y, w, 1.0, 1, 50, 1e-12, 0.0, all_mask,
-                                      nullptr, m_ref, &h_ref);
-        VecArray lhs = opt::clone(h_grow.b_z), rhs = opt::clone(h_ref.b_z);
-        for (size_t c = 0; c < 3; ++c) {
-            lhs[c] *= h_grow.rho;
-            rhs[c] *= h_ref.rho;
-        }
-        ok &= check(h_grow.rho == 2.0 * mo.rho && rms_error(lhs, rhs) < 1e-12,
-                    "rho rescaling leaves rho * b_z unchanged");
+                    "separate-rho result beats noisy data");
 
         // zero_outside: z = 0 outside the roi
         dims_t roi = {2, 8, 8};
         opt::MagOptions<double> mz;
         mz.zero_outside = true;
-        auto zz = opt::regularized_admm<double>(A, y, y, w, 1.0, 20, 50, 1e-12, 0.0,
-                                                block_mask(dims, roi), nullptr, mz);
+        auto zz =
+            opt::regularized_admm<double>(A, y, y, lambda_tv, 1.0, 20, 50, 1e-12,
+                                          0.0, block_mask(dims, roi), nullptr, mz);
         bool zero_out = true;
         for (size_t k = 0; k < dims.n1; ++k)
             for (size_t i = 0; i < dims.n2; ++i)
@@ -510,12 +481,13 @@ int main() {
             }
             double tv = 0.0;
             for (auto e = s.begin(); e != s.end(); ++e) tv += std::sqrt(*e);
-            return data + w.lambda_tv * tv;
+            return data + lambda_tv * tv;
         };
         opt::MagOptions<double> mc = mo;
         auto run = [&](const VecArray &start) {
-            return opt::regularized_admm<double>(A, y, start, w, 1.0, 300, 50, 1e-12,
-                                                 0.0, all_mask, nullptr, mc);
+            return opt::regularized_admm<double>(A, y, start, lambda_tv, 1.0, 300,
+                                                 50, 1e-12, 0.0, all_mask, nullptr,
+                                                 mc);
         };
         double best_random = 1e300;
         for (unsigned seed = 0; seed < 3; ++seed) {
@@ -530,9 +502,9 @@ int main() {
             std::cout << "  random start " << seed << ": objective " << f
                       << ", rms error " << rms_error(zr, clean) << "\n";
         }
-        opt::RegWeights<double> w_unc{false, w.lambda_tv};
-        auto warm0 = opt::regularized_admm<double>(A, y, y, w_unc, 1.0, 20, 50,
-                                                   1e-12, 0.0, all_mask);
+        // warm start as in MBIR: a few unconstrained CG iterations
+        auto warm0 =
+            opt::cgsolver<double>(A, y, y, 20, 1e-12, 1e-12, Array<double>());
         auto zw = run(warm0);
         double fw = objective(zw);
         std::cout << "  warm start: objective " << fw << ", rms error "

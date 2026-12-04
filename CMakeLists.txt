@@ -26,7 +26,6 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 set(SRC
-    src/bregman.cpp
     src/regularized_admm.cpp
     src/finitediff.cpp
     src/conjgrad.cpp

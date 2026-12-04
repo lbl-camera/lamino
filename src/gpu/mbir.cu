@@ -182,61 +182,29 @@ namespace tomocam::gpu {
             // backprojection, a large rho pins it to a poor first projection and
             // the free voxels outside the support absorb the data. Optionally
             // start from a few CG iterations (a data-fit solution) instead.
-            if (params.warm_start_iters > 0 &&
-                (params.regularizer == Regularizer::CONST_MAG ||
-                 (params.regularizer == Regularizer::COMBINED &&
-                  params.const_mag))) {
+            if (params.warm_start_iters > 0 && params.const_mag) {
                 x0 = opt::cgsolver<T>(A, yT, x0, params.warm_start_iters, params.tol,
                                       params.xtol, support, T(0), &logger);
             }
 
             VecArray<T> recon;
-            switch (params.regularizer) {
-                case Regularizer::UNCONSTRAINED: {
-                    std::cout << "Starting unconstrained reconstruction with CG on "
-                                 "GPU ...\n";
-                    recon = opt::cgsolver<T>(A, yT, x0, params.maxIters, params.tol,
-                                             params.xtol, support, T(0), &logger);
-                    break;
-                }
-                case Regularizer::SPLIT_BREGMAN: {
-                    std::cout
-                        << "Starting MBIR with Split-Bregman method on GPU ...\n";
-                    recon = opt::split_bregman<T>(A, yT, x0, params.lambda,
-                                                  params.mu, params.maxIters,
-                                                  params.innerIters, params.tol,
-                                                  params.xtol, support, &logger);
-
-                    break;
-                }
-                case Regularizer::CONST_MAG: {
-                    std::cout << "Starting constant magnitude reconstruction "
-                                 "on GPU ...\n";
-                    // constrain only the block that survives the crop below;
-                    // the padding stays free to absorb out-of-view
-                    // contributions
-                    recon = opt::constmag<T>(
-                        A, yT, x0, params.mu, params.maxIters, params.innerIters,
-                        params.tol, params.xtol, solver_mask, &logger, use_support);
-                    break;
-                }
-                case Regularizer::COMBINED: {
-                    std::cout << "Starting combined constant magnitude / TV "
-                                 "reconstruction on GPU ...\n";
-                    opt::RegWeights<T> w{params.const_mag, params.lambda};
-                    opt::MagOptions<T> mag;
-                    mag.rho = params.rho;
-                    mag.rho_growth = params.rho_growth;
-                    mag.rho_max = params.rho_max;
-                    mag.Ms = params.Ms;
-                    mag.estimate_Ms = params.estimate_Ms;
-                    mag.zero_outside = use_support;
-                    recon = opt::regularized_admm<T>(
-                        A, yT, x0, w, params.mu, params.maxIters, params.innerIters,
-                        params.tol, params.xtol, solver_mask, &logger, mag);
-                    break;
-                }
-                default: throw std::invalid_argument("Unsupported optimizer type");
+            if (params.const_mag) {
+                std::cout << "Starting constant magnitude + TV reconstruction "
+                             "on GPU ...\n";
+                opt::MagOptions<T> mag;
+                mag.rho = params.rho;
+                mag.Ms = params.Ms;
+                mag.estimate_Ms = params.estimate_Ms;
+                mag.zero_outside = use_support;
+                recon = opt::regularized_admm<T>(
+                    A, yT, x0, T(params.lambda), params.mu, params.maxIters,
+                    params.innerIters, params.tol, params.xtol, solver_mask, &logger,
+                    mag);
+            } else {
+                std::cout << "Starting unregularized reconstruction with CG on "
+                             "GPU ...\n";
+                recon = opt::cgsolver<T>(A, yT, x0, params.maxIters, params.tol,
+                                         params.xtol, support, T(0), &logger);
             }
             // crop to original dimensions
             for (size_t i = 0; i < 3; ++i) {

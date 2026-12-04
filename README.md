@@ -20,7 +20,7 @@ The library is optimized for performance using:
 ## Features
 
 - **Forward/Backward Projection**: NUFFT based projection operators
-- **Iterative Reconstruction**: Conjugate gradient, Split-Bregman, constant-magnitude, and combined constant-magnitude/TV methods
+- **Iterative Reconstruction**: unregularized conjugate gradient, or constant magnitude with TV (ADMM)
 - **Double precision on GPU**: optional `recon_double = true` runs the whole CUDA reconstruction in double precision
 - **TIFF I/O**: Read and write reconstruction data
 - **Paraview**: Plot magnetization vectors in paraview
@@ -97,29 +97,16 @@ recon_dims = [9, 319, 319]                  # [thickness, height, width]
 # recon_double = true                       # CUDA build: double precision (default: false)
 # warm_start_iters = 50                     # CG iterations used to initialise const_mag (default 50)
 
-# Constant magnitude: enforce |m| = M0 (M0 is estimated)
-[recon_params.regularizer]
-method = "const_mag"                        # "const_mag", "combined"; omit the section for plain CG
-
-[recon_params.regularizer.const_mag]
+# Constant magnitude |m| = Ms inside the mask, with TV; omit the section for
+# unregularized CG
+[recon_params.const_mag]
+lambda = 0.1                                # TV weight (0 switches TV off)
+mu = 10.0                                   # TV split penalty
 inner_iters = 5                             # CG iterations per data-fidelity update
-# mu = 10.0                                 # penalty parameter (default 10)
-# zero_outside = false                      # true: m = 0 outside the mask
-
-# Alternatively, combine constant magnitude and TV; each term is independent
-# (set lambda_tv to 0 / const_mag to false to switch it off). Only "combined"
-# reads rho, rho_growth, rho_max, Ms and estimate_Ms.
-# [recon_params.regularizer]
-# method = "combined"
-#
-# [recon_params.regularizer.combined]
-# inner_iters = 5
-# const_mag = true                          # enforce |m| = M0
-# lambda_tv = 0.1                           
-# mu = 10.0
 # rho = 10.0                                # magnitude penalty (0: rho = mu)
-# rho_max = 200.0                           # ... up to rho_max (0: unbounded)
-# rho_growth = 1.01                         # >1: rho grows every outer iteration ...
+# estimate_Ms = true                        # false: hold |m| = Ms
+# Ms = 0.0
+# zero_outside = false                      # true: m = 0 outside the mask
 ```
 
 **Notes:**
@@ -128,7 +115,7 @@ inner_iters = 5                             # CG iterations per data-fidelity up
 - The angles file should contain one angle per line
 - `recon_double = true` (CUDA builds) runs projections, NUFFTs, FFTs and the solver in double precision, needing about twice the device memory. Use it for long unregularized CG runs on ill-conditioned problems, where single-precision rounding noise makes CG diverge after a few hundred iterations. Inputs are read in single precision and the saved volume is written as float
 - Run `./build/recon` without arguments to generate a template configuration file (`config.toml`)
-- Configs may also be written as JSON (file extension `.json`) with the same keys: `[[input]]` becomes `"input": [{...}]` and `[recon_params.regularizer]` becomes nested objects. `null` values are treated as unset.
+- Configs may also be written as JSON (file extension `.json`) with the same keys: `[[input]]` becomes `"input": [{...}]` and `[recon_params.const_mag]` becomes a nested object. `null` values are treated as unset.
 
 ## Documentation
 

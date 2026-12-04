@@ -114,7 +114,7 @@ namespace tomocam {
         t0.stop();
         logger.log(std::format("Preprocessing took {} seconds", t0.seconds()));
 
-        // the const-mag support, centred in the (padded) solver volume; the
+        // the const_mag support, centred in the (padded) solver volume; the
         // padding stays outside the support and is left free
         Array<T> solver_mask = embed_mask(mask, recon_dims);
         // the mask only selects where |m| = M0 is enforced: voxels outside it
@@ -128,44 +128,27 @@ namespace tomocam {
         // backprojection, a large rho pins it to a poor first projection and the
         // free voxels outside the support absorb the data. Optionally start from
         // a few CG iterations (a data-fit solution) instead.
-        if (params.warm_start_iters > 0 &&
-            (params.regularizer == Regularizer::CONST_MAG ||
-             (params.regularizer == Regularizer::COMBINED && params.const_mag))) {
+        if (params.warm_start_iters > 0 && params.const_mag) {
             x0 = opt::cgsolver<T>(A, yT, x0, params.warm_start_iters, params.tol,
                                   params.xtol, support, T(0), &logger);
         }
 
         std::array<Array<T>, 3> recon_m;
-        switch (params.regularizer) {
-            case Regularizer::SPLIT_BREGMAN:
-                recon_m = opt::split_bregman<T>(
-                    A, yT, x0, params.lambda, params.mu, params.maxIters,
-                    params.innerIters, params.tol, params.xtol, support, &logger);
-                break;
-            case Regularizer::CONST_MAG:
-                recon_m = opt::constmag<T>(
-                    A, yT, x0, params.mu, params.maxIters, params.innerIters,
-                    params.tol, params.xtol, solver_mask, &logger, use_support);
-                break;
-            case Regularizer::COMBINED: {
-                opt::RegWeights<T> w{params.const_mag, params.lambda};
-                opt::MagOptions<T> mag;
-                mag.rho = params.rho;
-                mag.rho_growth = params.rho_growth;
-                mag.rho_max = params.rho_max;
-                mag.Ms = params.Ms;
-                mag.estimate_Ms = params.estimate_Ms;
-                mag.zero_outside = use_support;
-                recon_m = opt::regularized_admm<T>(
-                    A, yT, x0, w, params.mu, params.maxIters, params.innerIters,
-                    params.tol, params.xtol, solver_mask, &logger, mag);
-                break;
-            }
-            case Regularizer::UNCONSTRAINED:
-                recon_m = opt::cgsolver<T>(A, yT, x0, params.maxIters, params.tol,
-                                           params.xtol, support, T(0), &logger);
-                break;
-            default: throw std::invalid_argument("Unsupported regularizer");
+        if (params.const_mag) {
+            // the non-convex ADMM is started from a few CG iterations (see
+            // above); TV and |m| = Ms only inside the mask
+            opt::MagOptions<T> mag;
+            mag.rho = params.rho;
+            mag.Ms = params.Ms;
+            mag.estimate_Ms = params.estimate_Ms;
+            mag.zero_outside = use_support;
+            recon_m = opt::regularized_admm<T>(
+                A, yT, x0, T(params.lambda), params.mu, params.maxIters,
+                params.innerIters, params.tol, params.xtol, solver_mask, &logger,
+                mag);
+        } else {
+            recon_m = opt::cgsolver<T>(A, yT, x0, params.maxIters, params.tol,
+                                       params.xtol, support, T(0), &logger);
         }
 
         // crop to original dimensions
@@ -281,7 +264,7 @@ namespace tomocam {
             return cpu::sysmat(m, toeplitz_op);
         };
 
-        // the const-mag support, centred in the (padded) solver volume; the
+        // the const_mag support, centred in the (padded) solver volume; the
         // padding stays outside the support and is left free
         Array<T> solver_mask = embed_mask(mask, recon_dims);
         // the mask only selects where |m| = M0 is enforced: voxels outside it
@@ -295,46 +278,27 @@ namespace tomocam {
         // backprojection, a large rho pins it to a poor first projection and the
         // free voxels outside the support absorb the data. Optionally start from
         // a few CG iterations (a data-fit solution) instead.
-        if (params.warm_start_iters > 0 &&
-            (params.regularizer == Regularizer::CONST_MAG ||
-             (params.regularizer == Regularizer::COMBINED && params.const_mag))) {
+        if (params.warm_start_iters > 0 && params.const_mag) {
             x0 = opt::cgsolver<T>(A, yT, x0, params.warm_start_iters, params.tol,
                                   params.xtol, support, T(0), &logger);
         }
 
         std::array<Array<T>, 3> recon_m;
-        switch (params.regularizer) {
-            case Regularizer::SPLIT_BREGMAN:
-                recon_m = opt::split_bregman<T>(
-                    A, yT, x0, params.lambda, params.mu, params.maxIters,
-                    params.innerIters, params.tol, params.xtol, support, &logger);
-                break;
-            case Regularizer::CONST_MAG:
-                // constrain only the block that survives the crop below; the
-                // padding stays free to absorb out-of-view contributions
-                recon_m = opt::constmag<T>(
-                    A, yT, x0, params.mu, params.maxIters, params.innerIters,
-                    params.tol, params.xtol, solver_mask, &logger, use_support);
-                break;
-            case Regularizer::COMBINED: {
-                opt::RegWeights<T> w{params.const_mag, params.lambda};
-                opt::MagOptions<T> mag;
-                mag.rho = params.rho;
-                mag.rho_growth = params.rho_growth;
-                mag.rho_max = params.rho_max;
-                mag.Ms = params.Ms;
-                mag.estimate_Ms = params.estimate_Ms;
-                mag.zero_outside = use_support;
-                recon_m = opt::regularized_admm<T>(
-                    A, yT, x0, w, params.mu, params.maxIters, params.innerIters,
-                    params.tol, params.xtol, solver_mask, &logger, mag);
-                break;
-            }
-            case Regularizer::UNCONSTRAINED:
-                recon_m = opt::cgsolver<T>(A, yT, x0, params.maxIters, params.tol,
-                                           params.xtol, support, T(0), &logger);
-                break;
-            default: throw std::invalid_argument("Unsupported regularizer");
+        if (params.const_mag) {
+            // the non-convex ADMM is started from a few CG iterations (see
+            // above); TV and |m| = Ms only inside the mask
+            opt::MagOptions<T> mag;
+            mag.rho = params.rho;
+            mag.Ms = params.Ms;
+            mag.estimate_Ms = params.estimate_Ms;
+            mag.zero_outside = use_support;
+            recon_m = opt::regularized_admm<T>(
+                A, yT, x0, T(params.lambda), params.mu, params.maxIters,
+                params.innerIters, params.tol, params.xtol, solver_mask, &logger,
+                mag);
+        } else {
+            recon_m = opt::cgsolver<T>(A, yT, x0, params.maxIters, params.tol,
+                                       params.xtol, support, T(0), &logger);
         }
 
         std::array<Array<T>, 3> recon_magnetisation;

@@ -36,8 +36,8 @@ Reconstruction Methods
 
 The library implements several reconstruction approaches:
 
-* **Conjugate Gradient (CG)**: Iterative least-squares reconstruction
-* **Split Bregman**: Efficient algorithm for TV regularization
+* **Conjugate Gradient (CG)**: Unregularized iterative least-squares reconstruction
+* **Constant magnitude with TV**: ADMM with :math:`|m| = M_s` inside the mask and total-variation regularization
 
 Vector Field Reconstruction
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

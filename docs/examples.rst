@@ -39,10 +39,7 @@ Configuration File
    xtol = 1e-5
    recon_dims = [21, 511, 511]
 
-   [recon_params.regularizer]
-   method = "split_bregman"
-
-   [recon_params.regularizer.split_bregman]
+   [recon_params.const_mag]
    lambda = 1.0
    mu = 20.0
 
@@ -87,16 +84,10 @@ Configuration File
    recon_dims = [9, 319, 319]
    warm_start_iters = 50      # CG initialisation (default)
 
-   [recon_params.regularizer]
-   method = "combined"
-
-   [recon_params.regularizer.combined]
-   const_mag = true
-   lambda_tv = 0.2
+   [recon_params.const_mag]
+   lambda = 0.2
    mu = 10.0
    rho = 10.0
-   rho_growth = 1.05
-   rho_max = 200.0
    inner_iters = 5
 
 Run Reconstruction
@@ -149,10 +140,7 @@ Batch Script
    xtol = 1e-5
    recon_dims = [32, 256, 256]
 
-   [recon_params.regularizer]
-   method = "split_bregman"
-
-   [recon_params.regularizer.split_bregman]
+   [recon_params.const_mag]
    lambda = 0.1
    mu = 10.0
    EOF

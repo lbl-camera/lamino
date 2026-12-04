@@ -94,97 +94,31 @@ namespace tomocam::opt {
     template <typename T>
     using Residual = std::function<T(const VecArray<T> &)>;
 
-    /** implement Split Bregman method for L1-regularized optimization problems
-     * @brief Split Bregman method for L1-regularized optimization problems
-     * @param A Function representing the R^T R operator for datasets 1, 2, ... (i.e.
-     * A(u) = [R1^T R1 u, R2^T R2 u, ...])
-     * @param yT 3-component arrays representing the R1^T y1 + R2^T y2 + ...
-     * @param x0 Initial guess for the solution (std::array of 3 components)
-     * @param lambda Regularization parameter
-     * @param mu Bregman parameter
-     * @param outer_max Maximum number of outer iterations
-     * @param inner_max Maximum number of inner iterations
-     * @param tol Tolerance for convergence based on residual norm
-     * @param xtol Tolerance for convergence based on solution change
-     * @param mask Mask for the support region
-     * @param use_logfile Flag to enable logging
-     * @return Reconstructed solution vector
-     */
-    template <typename T>
-    VecArray<T> split_bregman(const Function<T> &A, const VecArray<T> &yT,
-                              const VecArray<T> &x0, T lambda, T mu,
-                              size_t outer_max, size_t inner_max, T tol, T xtol,
-                              const Array<T> &mask, Logger *logger = nullptr);
-
-    /**
-     * @brief Constant-magnitude reconstruction,
-     * solved by ADMM / scaled Bregman splitting:
-     *   min_{x, M0} 0.5||Ax - y||^2
-     *   s.t. |x(r)| = M0 for r in the mask
-     * with splitting variable z = x and dual b. The magnitude M0 is uniform but
-     * unknown: it is initialised to the mean voxel magnitude of x0 and
-     * re-estimated in every z-update as the mean magnitude of (x + b). The
-     * constraint is only enforced inside the support mask; the remaining
-     * voxels (padding) are left free.
-     * @param A Function representing R^T R
-     * @param yT Backprojected data R^T y
-     * @param x0 Initial guess (also used to initialise M0)
-     * @param mu Penalty weight of the constraint splitting
-     * @param outer_max Maximum number of outer iterations
-     * @param inner_max Maximum number of CG iterations per outer iteration
-     * @param tol Tolerance for the inner CG
-     * @param xtol Tolerance on relative change of x and on ||x - z||/||x||
-     * @param mask Binary support (same dims as x0, > 0.5 inside) where
-     * |x| = M0 is enforced; pass all ones to constrain every voxel
-     * @param zero_outside Restrict x and z to the mask: both are 0 outside it
-     * (the CG solves the restricted system)
-     * @return Solution z (|z| = M0 inside the mask)
-     */
-    template <typename T>
-    VecArray<T> constmag(const Function<T> &A, const VecArray<T> &yT,
-                         const VecArray<T> &x0, T mu, size_t outer_max,
-                         size_t inner_max, T tol, T xtol, const Array<T> &mask,
-                         Logger *logger = nullptr, bool zero_outside = false);
-
-    /**
-     * @brief Switchable regularization terms of regularized_admm. Each term is
-     * independent: const_mag enables |x| = M0 and lambda_tv > 0 enables TV.
-     */
-    template <typename T>
-    struct RegWeights {
-        bool const_mag = false;
-        T lambda_tv = 0;
-
-        [[nodiscard]] bool tv() const { return lambda_tv > T(0); }
-    };
-
     /**
      * @brief Options of the magnitude constraint of regularized_admm. The
-     * defaults reproduce the original behaviour (rho = mu, Ms re-estimated in
-     * every iteration, no continuation, padding left free).
+     * defaults use rho = mu, re-estimate Ms in every iteration and leave the
+     * padding free.
      */
     template <typename T>
     struct MagOptions {
         T rho = 0;                 // penalty of the z = x split; 0 means use mu
         T Ms = 0;                  // fixed magnitude if !estimate_Ms (0: mean |x0|)
         bool estimate_Ms = true;   // Ms <- mean_mask |x + b_z| before projecting
-        T rho_growth = 1;          // rho <- min(rho * rho_growth, rho_max) per iter
-        T rho_max = 0;             // 0 means unbounded
         bool zero_outside = false; // z = 0 outside the mask instead of leaving free
     };
 
     /**
      * @brief Per-iteration diagnostics of regularized_admm. Residuals are
-     * divided by ||x||; terms that are switched
-     * off are zero. data_shifted = 0.5<x,Ax> - <x,A^Ty>, i.e. the data misfit
-     * without the constant 0.5||y||^2.
+     * divided by ||x||; the TV terms are zero without TV.
+     * data_shifted = 0.5<x,Ax> - <x,A^Ty>, i.e. the data misfit without the
+     * constant 0.5||y||^2.
      */
     template <typename T>
     struct AdmmIter {
         size_t iter = 0;
         T primal_tv = 0, dual_tv = 0, primal_mag = 0, dual_mag = 0;
         T data_shifted = 0, tv = 0;
-        T rho = 0, Ms = 0;
+        T Ms = 0;
     };
 
     template <typename T>
@@ -192,22 +126,22 @@ namespace tomocam::opt {
         std::vector<AdmmIter<T>> iters;
         VecArray<T> m;   // unprojected ADMM variable (|m|/Ms shows constraint load)
         VecArray<T> b_z; // final magnitude multiplier (scaled form)
-        T rho = 0;       // final rho
         T Ms = 0;        // final Ms
     };
 
     /**
-     * @brief Combined constant-magnitude / TV reconstruction, solved by
+     * @brief Constant-magnitude reconstruction with optional TV, solved by
      * ADMM / scaled Bregman splitting:
      *   min_{x, M0} 0.5||Ax - y||^2 + lambda_tv TV(x)
-     *   s.t. |x(r)| = M0 for r in the mask (only if const_mag)
+     *   s.t. |x(r)| = M0 for r in the mask
      * with splitting variables z = x (magnitude, penalty rho) and d = grad x
-     * (TV, penalty mu). Terms that are switched off cost no memory and no work;
-     * TV only reproduces split_bregman and const_mag alone reproduces
-     * constmag. The sphere constraint is non-convex: only a stationary point
-     * is reached, so warm-start from the unconstrained solution and use rho
-     * continuation (mag.rho_growth > 1).
-     * @param w Which terms are active and their weights
+     * (TV, penalty mu). The magnitude M0 is uniform; unless it is held fixed
+     * it starts at the mean voxel magnitude of x0 and is re-estimated in every
+     * z-update as the mean magnitude of (x + b) over the mask. With
+     * lambda_tv = 0 the TV split costs no memory and no work. The sphere constraint
+     * is non-convex: only a stationary point is reached, so warm-start from
+     * the unconstrained solution.
+     * @param lambda_tv TV weight; 0 switches TV off
      * @param mu Penalty weight of the TV splitting (and of the magnitude
      * splitting unless mag.rho is set)
      * @param mask Binary support (same dims as x0, > 0.5 inside) where
@@ -215,11 +149,11 @@ namespace tomocam::opt {
      * @param mag Options of the magnitude constraint
      * @param history If not null, receives per-iteration diagnostics (this costs
      * one extra application of A per iteration)
-     * @return z (|z| = M0 inside the mask) if const_mag, otherwise x
+     * @return z (|z| = M0 inside the mask)
      */
     template <typename T>
     VecArray<T> regularized_admm(const Function<T> &A, const VecArray<T> &yT,
-                                 const VecArray<T> &x0, const RegWeights<T> &w, T mu,
+                                 const VecArray<T> &x0, T lambda_tv, T mu,
                                  size_t outer_max, size_t inner_max, T tol, T xtol,
                                  const Array<T> &mask, Logger *logger = nullptr,
                                  const MagOptions<T> &mag = MagOptions<T>(),

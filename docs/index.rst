@@ -21,7 +21,7 @@ Overview
 Tomocam-lamino provides:
 
 * **Forward/Backward Projection**: Efficient projection operators on polar grids
-* **Iterative Reconstruction**: Conjugate gradient, Split-Bregman, constant-magnitude and combined constant-magnitude/TV solvers
+* **Iterative Reconstruction**: unregularized conjugate gradient, or constant magnitude with TV (ADMM)
 * **TIFF I/O**: Read and write reconstruction data
 * **GPU Acceleration**: Optional CUDA support for enhanced performance
 

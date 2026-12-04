@@ -331,7 +331,7 @@ namespace tomocam {
         }
         // read max_iters
         p.maxIters = recon["max_iters"].value_or<size_t>(100);
-        // read warm_start_iters (CG initialisation of the const_mag solvers)
+        // read warm_start_iters (CG initialisation of the const_mag solver)
         p.warm_start_iters = recon["warm_start_iters"].value_or<size_t>(50);
         p.recon_double = recon["recon_double"].value_or<bool>(false);
 
@@ -395,72 +395,32 @@ namespace tomocam {
         }
         p.tol = recon["tol"].value_or<float>(1e-5f);
         p.xtol = recon["xtol"].value_or<float>(1e-5f);
-        // read regularizer type
-        auto reg = recon["regularizer"].as_table();
-        if (!reg) {
-            p.regularizer = Regularizer::UNCONSTRAINED;
-        } else {
-            auto reg_str = (*reg)["method"].value_or<std::string>("split_bregman");
-            if (reg_str == "split_bregman") {
-                p.regularizer = Regularizer::SPLIT_BREGMAN;
-                auto params = (*reg)["split_bregman"].as_table();
-                if (!params) {
-                    throw std::runtime_error(
-                        "Missing [recon_params.regularizer.split_bregman] section "
-                        "in config file");
-                }
-                p.innerIters = (*params)["inner_iters"].value_or<size_t>(1);
-                p.lambda = (*params)["lambda"].value_or<float>(0.1f);
-                p.mu = (*params)["mu"].value_or<float>(10.0f);
-            } else if (reg_str == "const_mag") {
-                p.regularizer = Regularizer::CONST_MAG;
-                auto params = (*reg)["const_mag"].as_table();
-                if (!params) {
-                    throw std::runtime_error(
-                        "Missing [recon_params.regularizer.const_mag] section "
-                        "in config file");
-                }
-                p.innerIters = (*params)["inner_iters"].value_or<size_t>(1);
-                p.mu = (*params)["mu"].value_or<float>(10.0f);
-                p.zero_outside = (*params)["zero_outside"].value_or<bool>(false);
-            } else if (reg_str == "combined") {
-                p.regularizer = Regularizer::COMBINED;
-                auto params = (*reg)["combined"].as_table();
-                if (!params) {
-                    throw std::runtime_error(
-                        "Missing [recon_params.regularizer.combined] section "
-                        "in config file");
-                }
-                p.innerIters = (*params)["inner_iters"].value_or<size_t>(1);
-                p.const_mag = (*params)["const_mag"].value_or<bool>(true);
-                // 0 switches a term off
-                p.lambda = (*params)["lambda_tv"].value_or<float>(0.0f);
-                p.mu = (*params)["mu"].value_or<float>(10.0f);
-                p.rho = (*params)["rho"].value_or<float>(0.0f);
-                p.rho_growth = (*params)["rho_growth"].value_or<float>(1.0f);
-                p.rho_max = (*params)["rho_max"].value_or<float>(0.0f);
-                p.Ms = (*params)["Ms"].value_or<float>(0.0f);
-                p.estimate_Ms = (*params)["estimate_Ms"].value_or<bool>(true);
-                p.zero_outside = (*params)["zero_outside"].value_or<bool>(false);
-                if (p.rho < 0.0f || p.rho_growth < 1.0f || p.rho_max < 0.0f) {
-                    throw std::runtime_error(
-                        "[recon_params.regularizer.combined] needs rho >= 0, "
-                        "rho_max >= 0 and rho_growth >= 1 (rho never decreases)");
-                }
-                if (p.const_mag && !p.estimate_Ms && p.Ms <= 0.0f) {
-                    throw std::runtime_error(
-                        "[recon_params.regularizer.combined] estimate_Ms = false "
-                        "needs Ms > 0");
-                }
-                if (!p.const_mag && p.lambda <= 0.0f) {
-                    throw std::runtime_error(
-                        "[recon_params.regularizer.combined] needs at least one "
-                        "of const_mag = true or lambda_tv > 0");
-                }
-            } else {
-                throw std::runtime_error(
-                    "[recon_params] 'regularizer' must be 'split_bregman', "
-                    "'const_mag' or 'combined'");
+        // the old [recon_params.regularizer] layout (split_bregman,
+        // const_mag, combined) was replaced by a single [recon_params.const_mag]
+        if (recon["regularizer"]) {
+            throw std::runtime_error(
+                "[recon_params.regularizer] was removed: use a "
+                "[recon_params.const_mag] section (constant magnitude with TV: "
+                "lambda, mu, rho, inner_iters, Ms, estimate_Ms, zero_outside) or "
+                "omit it for unregularized CG");
+        }
+        // [recon_params.const_mag]: constant magnitude + TV; absent: plain CG
+        if (const auto *cm = recon["const_mag"].as_table()) {
+            p.const_mag = true;
+            p.innerIters = (*cm)["inner_iters"].value_or<size_t>(1);
+            p.lambda = (*cm)["lambda"].value_or<float>(0.1f); // 0: no TV
+            p.mu = (*cm)["mu"].value_or<float>(10.0f);
+            p.rho = (*cm)["rho"].value_or<float>(0.0f);
+            p.Ms = (*cm)["Ms"].value_or<float>(0.0f);
+            p.estimate_Ms = (*cm)["estimate_Ms"].value_or<bool>(true);
+            p.zero_outside = (*cm)["zero_outside"].value_or<bool>(false);
+            if (p.lambda < 0.0f || p.mu <= 0.0f || p.rho < 0.0f) {
+                throw std::runtime_error("[recon_params.const_mag] needs "
+                                         "lambda >= 0, mu > 0 and rho >= 0");
+            }
+            if (!p.estimate_Ms && p.Ms <= 0.0f) {
+                throw std::runtime_error("[recon_params.const_mag] estimate_Ms = "
+                                         "false needs Ms > 0");
             }
         }
         return p;
@@ -555,50 +515,29 @@ namespace tomocam {
         outfile << "xtol = 1e-5\n";
         outfile << "# recon_double = false  # true: run the GPU reconstruction in "
                    "double precision\n";
-        outfile << "# warm_start_iters = 50  # const_mag/combined: initialise from "
+        outfile << "# warm_start_iters = 50  # const_mag: initialise from "
                    "this many CG iterations (a data-fit solution); 0 starts from "
                    "the backprojection; default: 50\n";
         outfile << "recon_dims = [51, 511, 511]\n";
         outfile
-            << "# mask = \"mask.tiff\"  # binary support of |m| = M0 (const_mag, "
-               "combined); 3D [n1, n2, n3] of mask_dims (or 2D [1, n2, n3], applied "
+            << "# mask = \"mask.tiff\"  # binary support of |m| = M0 (const_mag); "
+               "3D [n1, n2, n3] of mask_dims (or 2D [1, n2, n3], applied "
                "to "
                "every slice), default: all voxels\n";
         outfile << "# mask_dims = [51, 511, 511]  # size [n1, n2, n3] of the mask "
                    "window/file if smaller than recon_dims (centred; outside it "
                    "the mask is 0, i.e. unconstrained); default: recon_dims\n";
         outfile << "\n";
-        outfile << "[recon_params.regularizer]\n";
-        outfile << "method = \"split_bregman\"\n";
-        outfile << "\n";
-        outfile << "[recon_params.regularizer.split_bregman]\n";
-        outfile << "lambda = 0.1\n";
-        outfile << "mu = 10.0\n";
-        outfile << "\n";
-        outfile << "# alternatively, constant magnitude:\n";
-        outfile << "# [recon_params.regularizer]\n";
-        outfile << "# method = \"const_mag\"\n";
-        outfile << "# [recon_params.regularizer.const_mag]\n";
-        outfile << "# mu = 10.0\n";
-        outfile << "# inner_iters = 5\n";
-        outfile << "# zero_outside = false # true: m = 0 outside the mask\n";
-        outfile << "\n";
-        outfile << "# or constant magnitude combined with TV "
-                   "(set lambda_tv to 0 to switch TV off):\n";
-        outfile << "# [recon_params.regularizer]\n";
-        outfile << "# method = \"combined\"\n";
-        outfile << "# [recon_params.regularizer.combined]\n";
-        outfile << "# const_mag = true\n";
-        outfile << "# lambda_tv = 0.1\n";
-        outfile << "# mu = 10.0\n";
-        outfile << "# inner_iters = 5\n";
+        outfile << "# constant magnitude |m| = Ms inside the mask with TV; omit "
+                   "this section for unregularized CG\n";
+        outfile << "[recon_params.const_mag]\n";
+        outfile << "lambda = 0.1         # TV weight, 0 switches TV off\n";
+        outfile << "mu = 10.0            # TV split penalty\n";
+        outfile << "inner_iters = 5\n";
         outfile << "# rho = 0.0          # magnitude penalty, 0 means rho = mu\n";
-        outfile << "# rho_growth = 1.0   # >1: rho <- min(rho*growth, rho_max)\n";
-        outfile << "# rho_max = 0.0      # 0 means unbounded\n";
         outfile << "# estimate_Ms = true # false: hold |m| = Ms\n";
         outfile << "# Ms = 0.0\n";
-        outfile
-            << "# zero_outside = false # true: m = 0 outside the output region\n";
+        outfile << "# zero_outside = false # true: m = 0 outside the mask\n";
         outfile.close();
     }
 } // namespace tomocam
