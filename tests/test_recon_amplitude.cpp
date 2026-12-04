@@ -1,9 +1,12 @@
 // Amplitude of the reconstruction.
 //
-// Projection data follow the convention of the `forward` program,
+// Projection data follow the convention of measured -log(I/I0) data and of the
+// `forward` program: the line integral of m along the beam in voxel units,
 // y = forward(m) / projection_scale(...) (see padding.h). The solvers multiply the
 // data by the matching projection_scale, so that
 //
+//  0. at zero tilt a projection is the plain sum of m_z along z, whatever the
+//     thickness of the box (no dependence on the padded thickness);
 //  1. the Toeplitz normal operator equals adjoint(forward(x)) including its
 //     scale, also when the polar grid is larger than the volume (V < G);
 //  2. the solver's model reproduces the scaled data exactly when x = m is placed
@@ -71,7 +74,7 @@ static Array<double> forward_data(const vec3 &m, const std::vector<double> &thet
         padded_dim(std::max(vol.n2, det), static_cast<double>(DEFAULT_PAD_FACTOR));
     PolarGrid<double> pg(theta, g, g, gamma, 0.0);
     auto p = forward<double>(m, pg, gamma, 0.0);
-    p /= projection_scale<double>(vol.n1, vol, g, g);
+    p /= projection_scale<double>(vol, g, g);
     return crop2d<double>(p, dims_t{theta.size(), det, det}, PadType::SYMMETRIC);
 }
 
@@ -79,6 +82,23 @@ static std::vector<double> tilt_series() {
     std::vector<double> th;
     for (int a = -70; a <= 70; a += 5) th.push_back(a * M_PI / 180.0);
     return th;
+}
+
+// 0. zero tilt: the projection is the sum of m_z along z (beam = (0, 0, 1))
+static bool test_line_integral(size_t n1, size_t n) {
+    auto m = blob_field(n1, n);
+    auto p = forward_data(m, std::vector<double>{0.0}, 0.0, n);
+    auto sum = Array<double>::zeros(dims_t{1, n, n});
+    for (size_t i = 0; i < n1; ++i)
+        for (size_t j = 0; j < n; ++j)
+            for (size_t k = 0; k < n; ++k) sum[{0, j, k}] += m[2][{i, j, k}];
+    auto d = p - sum;
+    double err = std::sqrt(array::dot<double>(d, d) / array::dot<double>(sum, sum));
+    bool ok = err < 1e-6;
+    std::cout << std::format("zero-tilt projection vs sum of m_z, {}x{}^2: err "
+                             "{:.2e} {}\n",
+                             n1, n, err, ok ? "PASS" : "FAIL");
+    return ok;
 }
 
 // 1. Toeplitz A^T A vs adjoint(forward), scale included
@@ -154,7 +174,7 @@ static bool test_data_convention(size_t n1, size_t n, size_t det) {
     const double padfac = DEFAULT_PAD_FACTOR;
     size_t G = recon_grid_dim<double>(det, n, padfac);
     dims_t out{recon_vol_n1(n1), recon_vol_dim(det, n), recon_vol_dim(det, n)};
-    const double scale = projection_scale<double>(n1, out, G, G);
+    const double scale = projection_scale<double>(out, G, G);
     vec3 me;
     dims_t off{(out.n1 - n1) / 2, (out.n2 - n) / 2, (out.n3 - n) / 2};
     for (size_t i = 0; i < 3; ++i) me[i] = pad3d<double>(m[i], out, off);
@@ -206,6 +226,8 @@ static bool test_end_to_end(size_t n1, size_t n, size_t det) {
 
 int main() {
     bool ok = true;
+    ok = test_line_integral(15, 21) && ok;
+    ok = test_line_integral(8, 21) && ok;
     ok = test_normal_operator_scale(21, 29) && ok; // V < G (default layout)
     ok = test_normal_operator_scale(21, 21) && ok; // V = G
     ok = test_data_convention(15, 21, 21) && ok;   // V < G

@@ -84,8 +84,7 @@ namespace tomocam::gpu {
         // bring the data to the amplitude convention of the operators, so the
         // reconstruction has the amplitude of the magnetisation that produced
         // the data (see projection_scale in padding.h)
-        const T data_scale =
-            projection_scale<T>(recon_dims.n1, out_dims, grid_n2, grid_n3);
+        const T data_scale = projection_scale<T>(out_dims, grid_n2, grid_n3);
         logger.log(
             std::format("data scale {:.6g}\n", static_cast<double>(data_scale)));
 

@@ -71,8 +71,7 @@ namespace tomocam {
         Timer t0;
         t0.start();
         // amplitude convention of the operators (see projection_scale)
-        const T data_scale =
-            projection_scale<T>(output_dims.n1, recon_dims, grid_n2, grid_n3);
+        const T data_scale = projection_scale<T>(recon_dims, grid_n2, grid_n3);
 
         for (size_t j = 0; j < n_datasets; ++j) {
             const auto &ds = datasets[j];
@@ -220,8 +219,7 @@ namespace tomocam {
                                grid_n3));
 
         // amplitude convention of the operators (see projection_scale)
-        const T data_scale =
-            projection_scale<T>(output_dims.n1, recon_dims, grid_n2, grid_n3);
+        const T data_scale = projection_scale<T>(recon_dims, grid_n2, grid_n3);
         logger.log(
             std::format("data scale {:.6g}\n", static_cast<double>(data_scale)));
 

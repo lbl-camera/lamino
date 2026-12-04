@@ -61,25 +61,26 @@ namespace tomocam {
         return N;
     }
 
-    // Amplitude convention of projection data. The `forward` program writes the
-    // projection of a box of (unpadded) thickness n1_box as
-    //     y = (sum of m along the beam) / padded_dim(n1_box),
-    // whereas tomocam::forward() on a volume `vol` sampled on a g2 x g3 polar grid
-    // returns  (sum of m along the beam) * g2 * g3 / (vol.n1 * vol.n2 * vol.n3)
-    // (the polar-grid ifft2 is unnormalised). Hence
-    //     y = forward(m) / projection_scale(n1_box, vol, g2, g3).
+    // Amplitude convention of projection data: a projection is the line integral
+    // of m along the beam in voxel units,
+    //     y = sum of m along the beam,
+    // as measured -log(I/I0) data are (up to the contrast and voxel size, which
+    // then set the units of the reconstruction). tomocam::forward() on a volume
+    // `vol` sampled on a g2 x g3 polar grid returns
+    //     (sum of m along the beam) * g2 * g3 / (vol.n1 * vol.n2 * vol.n3)
+    // (the polar-grid ifft2 is unnormalised, the NUFFT divides by the voxel
+    // count). Hence
+    //     y = forward(m) / projection_scale(vol, g2, g3).
     // `forward` divides its output by this factor, and the solvers multiply the
-    // data by it, so that a reconstruction of `forward` data has the amplitude of
-    // the original magnetisation, independent of padding, grid and data range.
+    // data by it, so the reconstruction amplitude is independent of padding,
+    // grid, recon thickness and data range.
     template <typename T>
-    T projection_scale(size_t n1_box, const dims_t &vol, size_t g2, size_t g3) {
-        const double n1_conv = static_cast<double>(
-            padded_dim(n1_box, static_cast<double>(DEFAULT_PAD_FACTOR)));
+    T projection_scale(const dims_t &vol, size_t g2, size_t g3) {
         const double voxels = static_cast<double>(vol.n1) *
                               static_cast<double>(vol.n2) *
                               static_cast<double>(vol.n3);
-        return static_cast<T>(static_cast<double>(g2) * static_cast<double>(g3) *
-                              n1_conv / voxels);
+        return static_cast<T>(static_cast<double>(g2) * static_cast<double>(g3) /
+                              voxels);
     }
 
     // Largest odd size <= n. Volume n2/n3 must be odd so the NUFFT mode window

@@ -291,10 +291,11 @@ int main(int argc, char **argv) {
     std::cerr << "Polar grid dimensions: [" << nrows << ", " << ncols << "]\n";
 
     // forward() divides by the voxel count of the volume it is given. Rescale to
-    // the data convention projection sum / padded_dim(n1) (see projection_scale;
-    // the reconstruction applies the same factor to the data).
-    const double legacy_scale = tomocam::projection_scale<double>(
-        vol_n1, tomocam::dims_t{vol_n1, vol_n2, vol_n3}, nrows, ncols);
+    // the data convention projection = line integral in voxel units, as for
+    // -log(I/I0) data (see projection_scale; the reconstruction applies the
+    // same factor to the data).
+    const double data_scale = tomocam::projection_scale<double>(
+        tomocam::dims_t{vol_n1, vol_n2, vol_n3}, nrows, ncols);
 
     // loop over projections
     for (size_t k = 0; k < projections.size(); ++k) {
@@ -317,7 +318,7 @@ int main(int argc, char **argv) {
         // do the forward projection
         t0.start();
         auto proj = tomocam::forward(m_data, grid, gamma_rad, beta_rad, shifts);
-        proj = proj / legacy_scale;
+        proj = proj / data_scale;
         t0.stop();
         std::cerr << "Time to do forward projection: " << t0.seconds() << "(s)\n";
 

@@ -196,16 +196,24 @@ conjugate gradient (CG) on the normal equations, stopped by ``max_iters``,
 
 .. note::
    **Amplitude.** The projections are used as given; they are not normalised by
-   their maximum. Data written by the ``forward`` program reconstruct to the
-   amplitude of the magnetisation that produced them (projection = sum of
-   :math:`\mathbf{d}\cdot\mathbf{m}` along the beam divided by the padded
-   thickness, see ``projection_scale`` in ``include/padding.h``). ``Ms`` is
-   therefore in the units of the magnetisation, and the TV weights act on data
-   of their actual range: a ``lambda`` / ``lambda_tv`` tuned before this change
-   (when the data were divided by their maximum :math:`y_{max}`) corresponds to
-   ``lambda * y_max`` now. Reconstruct with the same thickness
-   (``recon_dims[0]``) as the box the data were simulated in; a thicker box
-   scales the result by the ratio of the padded thicknesses.
+   their maximum. A projection is taken to be the line integral of
+   :math:`\mathbf{d}\cdot\mathbf{m}` along the beam in voxel units, as
+   :math:`-\log(I/I_0)` data are (see ``projection_scale`` in
+   ``include/padding.h``); the ``forward`` program writes data in the same
+   convention. Data written by ``forward`` therefore reconstruct to the
+   amplitude of the magnetisation that produced them; for measured data the
+   reconstruction is the magnetic contrast per voxel (contrast times voxel
+   size). The amplitude does not depend on the padding, the polar grid or the
+   reconstruction thickness (``recon_dims[0]``). ``Ms`` is in these units, and
+   the TV weights act on data of their actual range.
+
+   Before this convention, the solvers multiplied the data by the padded
+   thickness :math:`N_1` = ``padded_dim(recon_dims[0], 1.4142)`` (e.g. 11 for
+   9 slices, 21 for 15), and ``forward`` divided its output by the padded
+   thickness of the simulated box. To reuse old settings, divide ``Ms`` and
+   ``lambda`` / ``lambda_tv`` by :math:`N_1` (``rho`` and ``mu`` are
+   unchanged); multiply data from the old ``forward`` by the padded thickness
+   of its box.
 
 Split Bregman Method
 ~~~~~~~~~~~~~~~~~~~~
